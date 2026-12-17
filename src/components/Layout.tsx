@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Shield, LogOut, BarChart2, CheckCircle, Users, FileText, User, Bell, Search, ChevronDown, Settings, UserCircle2, Menu, X, LoaderCircle } from 'lucide-react';
+import { Shield, LogOut, BarChart2, CheckCircle, Users, FileText, User, Bell, Search, ChevronDown, UserCircle2, Menu, X, LoaderCircle } from 'lucide-react';
 import type { Role } from '../types';
 import { fetchAttendance } from '../attendanceService';
 import { fetchCadets } from '../cadetService';
@@ -364,11 +364,6 @@ export default function Layout({ children, username, role, cadetId, currentTab, 
                     </div>
                   )}
                 </div>
-                {role !== 'cadet' && (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-2.5 text-slate-600">
-                    <Settings size={16} />
-                  </div>
-                )}
                 <div className="flex min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700">
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0F3D2E] text-xs font-semibold text-white">{initials}</span>
                   <span className="hidden md:inline truncate">{username}</span>
