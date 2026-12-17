@@ -36,6 +36,17 @@ export default function Profile() {
   const [attendanceDateFilter, setAttendanceDateFilter] = useState('');
 
   const loadData = useCallback(async () => {
+    if (session?.role === 'admin') {
+      setProfile(null);
+      setAttendance([]);
+      setAttendanceSummary(null);
+      setGlobalSummary(null);
+      setAttendanceLoaded(false);
+      setError('');
+      setLoading(false);
+      return;
+    }
+
     if (!session?.userId) {
       setProfile(null);
       setAttendance([]);
@@ -69,7 +80,7 @@ export default function Profile() {
     } finally {
       setLoading(false);
     }
-  }, [session?.userId, session?.cadetId]);
+  }, [session?.userId, session?.cadetId, session?.role]);
 
   useEffect(() => {
     void loadData();
@@ -210,41 +221,44 @@ export default function Profile() {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center">
-                <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-4">My QR Code</p>
-                {profile?.cadet?.qrCodeId ? (
-                  <div className="inline-flex items-center justify-center rounded-2xl bg-white p-4">
-                    <QRCode id="cadet-qr-svg" value={String(profile.cadet?.qrCodeId)} size={160} />
+              {session.role === 'cadet' && (
+                <div className="flex-shrink-0 rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center">
+                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-4">My QR Code</p>
+                  {profile?.cadet?.qrCodeId ? (
+                    <div className="inline-flex items-center justify-center rounded-2xl bg-white p-4">
+                      <QRCode id="cadet-qr-svg" value={String(profile.cadet?.qrCodeId)} size={160} />
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-500">QR Code not available.</p>
+                  )}
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={downloadQr}
+                      disabled={!profile?.cadet?.qrCodeId}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Download QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadData()}
+                      className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      Refresh
+                    </button>
                   </div>
-                ) : (
-                  <p className="text-sm text-slate-500">QR Code not available.</p>
-                )}
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={downloadQr}
-                    disabled={!profile?.cadet?.qrCodeId}
-                    className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Download QR
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void loadData()}
-                    className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
-                  >
-                    Refresh
-                  </button>
                 </div>
-              </div>
+              )}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="text-lg font-semibold text-slate-900">
-                {session.role === 'cadet' ? 'My Attendance Records' : 'Attendance history'}
-              </h2>
+          {session.role !== 'admin' && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  {session.role === 'cadet' ? 'My Attendance Records' : 'Attendance history'}
+                </h2>
               {session.role === 'cadet' && (
                 <button
                   type="button"
@@ -254,8 +268,8 @@ export default function Profile() {
                 >
                   Refresh Records
                 </button>
-              )}
-            </div>
+                )}
+              </div>
             <div className="grid gap-4 sm:grid-cols-3 mb-6">
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
                 <p className="text-xs uppercase text-slate-500">Attendance rate</p>
@@ -359,7 +373,8 @@ export default function Profile() {
                 </table>
               </div>
             )}
-          </div>
+            </div>
+          )}
         </>
       )}
     </div>
