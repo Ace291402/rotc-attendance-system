@@ -368,10 +368,7 @@ export default function Reports() {
                           {(() => {
                             const fmt = formatDateTime(record.date);
                             return (
-                              <>
-                                <div>{fmt.dateStr}</div>
-                                <div className="text-xs text-slate-500">{fmt.timeStr}</div>
-                              </>
+                              <div>{fmt.dateStr}</div>
                             );
                           })()}
                         </td>
