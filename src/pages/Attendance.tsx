@@ -1,5 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, LoaderCircle, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, LoaderCircle, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
 
 import { useAuth } from '../AuthContext';
 import { ApiError } from '../api';
@@ -75,6 +75,9 @@ export default function Attendance() {
   const [endDateFilter, setEndDateFilter] = useState('');
   const [attendanceDateFilter, setAttendanceDateFilter] = useState('');
   const [summaryDate, setSummaryDate] = useState(() => getManilaDate(new Date().toISOString()));
+  const [reviewDateFilter, setReviewDateFilter] = useState('');
+  const [reviewStatusFilter, setReviewStatusFilter] = useState('');
+  const [selectedReviewRecord, setSelectedReviewRecord] = useState<Attendance | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
@@ -168,6 +171,7 @@ export default function Attendance() {
   }, [allAttendanceRecords, cadets, summaryDate]);
 
   const isOfficer = session?.role === 'officer';
+  const isAdmin = session?.role === 'admin';
 
   const filteredRecords = useMemo(
     () => isOfficer && attendanceDateFilter
@@ -175,6 +179,37 @@ export default function Attendance() {
       : sortedRecords,
     [attendanceDateFilter, isOfficer, sortedRecords],
   );
+
+  const reviewRecords = useMemo(
+    () => [...allAttendanceRecords]
+      .filter((record) => {
+        const matchesDate = !reviewDateFilter || getManilaDate(record.date) === reviewDateFilter;
+        const matchesStatus = !reviewStatusFilter || record.status?.trim().toLowerCase() === reviewStatusFilter.toLowerCase();
+        return matchesDate && matchesStatus;
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+    [allAttendanceRecords, reviewDateFilter, reviewStatusFilter],
+  );
+
+  const getReviewIssues = (record: Attendance) => {
+    const issues: string[] = [];
+    if (!record.date || Number.isNaN(new Date(record.date).getTime())) {
+      issues.push('Missing or invalid attendance date');
+    }
+    if (!cadets.some((cadet) => cadet.id === record.cadetId)) {
+      issues.push('Cadet ID is not in the current roster');
+    }
+    const status = record.status?.trim();
+    if (!status) {
+      issues.push('Attendance status is missing');
+    } else if (!['present', 'absent', 'late'].includes(status.toLowerCase())) {
+      issues.push('Attendance status is not one of the supported statuses');
+    }
+    if (record.timeOut && !record.timeIn) {
+      issues.push('Time Out exists without Time In');
+    }
+    return issues;
+  };
 
   const sortedCadetHistory = useMemo(
     () => [...cadetHistory].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
@@ -216,7 +251,7 @@ export default function Attendance() {
   }, []);
 
   useEffect(() => {
-    if (session?.role === 'officer') {
+    if (session?.role === 'officer' || session?.role === 'admin') {
       void loadData();
     }
   }, [loadData, session?.role]);
@@ -849,6 +884,75 @@ export default function Attendance() {
         </div>
       )}
 
+      {isAdmin && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Daily Attendance Summary</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Counts use explicit statuses only. Cadets without a record are not counted as Absent.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="admin-summary-date" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Attendance date
+              </label>
+              <input
+                id="admin-summary-date"
+                type="date"
+                value={summaryDate}
+                onChange={(event) => setSummaryDate(event.target.value)}
+                className="block rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Total Registered Cadets</p>
+              <p className="mt-2 text-2xl font-semibold text-slate-900">
+                {attendanceDataLoaded ? cadets.length : '—'}
+              </p>
+            </div>
+            {([
+              { label: 'Present', count: dailyStatusTotals.present, color: 'text-emerald-600' },
+              { label: 'Absent', count: dailyStatusTotals.absent, color: 'text-rose-600' },
+              { label: 'Late', count: dailyStatusTotals.late, color: 'text-amber-600' },
+            ]).map(({ label, count, color }) => {
+              const hasSummary = attendanceDataLoaded && Boolean(summaryDate);
+              const percentage = hasSummary && cadets.length > 0
+                ? `${((count / cadets.length) * 100).toFixed(1)}%`
+                : '—';
+
+              return (
+                <div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label} Cadets</p>
+                  <p className={`mt-2 text-2xl font-semibold ${color}`}>
+                    {hasSummary ? count : '—'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">{label} Percentage: {percentage}</p>
+                </div>
+              );
+            })}
+          </div>
+          {!attendanceDataLoaded ? (
+            <p className="mt-3 text-xs text-slate-500">Summary data is unavailable until attendance and cadet data load.</p>
+          ) : !summaryDate ? (
+            <p className="mt-3 text-xs text-slate-500">Select an attendance date to calculate daily totals.</p>
+          ) : dailyStatusTotals.recordCount === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">
+              No attendance records were returned for this date. Unrecorded cadets are not included in the Absent count.
+            </p>
+          ) : dailyStatusTotals.unclassifiedCadets > 0 ? (
+            <p className="mt-3 text-xs text-amber-700">
+              Some records have missing, unsupported, or conflicting data and were excluded from the status totals.
+            </p>
+          ) : null}
+          {attendanceDataLoaded && cadets.length === 0 && (
+            <p className="mt-3 text-xs text-amber-700">No registered cadets were returned; percentages are unavailable.</p>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-4 md:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs uppercase text-slate-500">Total Attendance</p>
@@ -881,6 +985,132 @@ export default function Attendance() {
         </div>
         {reportSummary && <p className="mt-3 text-sm text-slate-700">{reportSummary}</p>}
       </div>
+
+      {isAdmin && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Attendance Review and Monitoring</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Inspection only. No verification status is stored or changed.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <label className="space-y-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Attendance date
+                <input
+                  type="date"
+                  value={reviewDateFilter}
+                  onChange={(event) => setReviewDateFilter(event.target.value)}
+                  className="block rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal normal-case text-slate-700 focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+              <label className="space-y-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Status
+                <select
+                  value={reviewStatusFilter}
+                  onChange={(event) => setReviewStatusFilter(event.target.value)}
+                  className="block rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal normal-case text-slate-700 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="">All statuses</option>
+                  <option value="Present">Present</option>
+                  <option value="Absent">Absent</option>
+                  <option value="Late">Late</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewDateFilter('');
+                  setReviewStatusFilter('');
+                }}
+                disabled={!reviewDateFilter && !reviewStatusFilter}
+                className="self-end rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            {loading ? (
+              <div className="flex items-center justify-center py-8">
+                <LoaderCircle className="animate-spin text-slate-400" size={24} />
+              </div>
+            ) : !attendanceDataLoaded ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                Attendance review data could not be loaded. See the error message above for details.
+              </div>
+            ) : allAttendanceRecords.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                No attendance records are available to review.
+              </div>
+            ) : reviewRecords.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                No attendance records match the selected filters.
+              </div>
+            ) : (
+              <div className="max-h-[28rem] overflow-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[820px] text-left text-sm">
+                  <thead className="sticky top-0 border-b border-slate-200 bg-slate-50">
+                    <tr>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Cadet Name</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Cadet ID</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Attendance Date</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Time In</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Time Out</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Attendance Status</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Record Check</th>
+                      <th className="px-3 py-3 font-semibold text-slate-700">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reviewRecords.map((record) => {
+                      const issues = getReviewIssues(record);
+                      const cadetName = record.cadet?.fullName
+                        ?? cadets.find((cadet) => cadet.id === record.cadetId)?.fullName
+                        ?? `Cadet ${record.cadetId}`;
+                      const formattedDate = formatDateTime(record.date);
+
+                      return (
+                        <tr key={record.id} className="border-b border-slate-100 hover:bg-slate-50">
+                          <td className="px-3 py-3 font-medium text-slate-900">{cadetName}</td>
+                          <td className="px-3 py-3 text-slate-600">{record.cadetId}</td>
+                          <td className="px-3 py-3 text-slate-600">{formattedDate.dateStr}</td>
+                          <td className="px-3 py-3 text-slate-600">
+                            {record.timeIn ? formatDateTime(record.timeIn).timeStr : '—'}
+                          </td>
+                          <td className="px-3 py-3 text-slate-600">
+                            {record.timeOut ? formatDateTime(record.timeOut).timeStr : '—'}
+                          </td>
+                          <td className="px-3 py-3 text-slate-600">{record.status || '—'}</td>
+                          <td className="px-3 py-3 text-xs">
+                            {issues.length === 0 ? (
+                              <span className="text-slate-500">No detectable issues</span>
+                            ) : (
+                              <span className="text-amber-700">{issues.join('; ')}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedReviewRecord(record)}
+                              aria-label={`View attendance details for ${cadetName}`}
+                              className="rounded-md p-1.5 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800"
+                            >
+                              <Eye size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {isOfficer && (
         <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end">
@@ -1268,6 +1498,85 @@ export default function Attendance() {
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isAdmin && selectedReviewRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="attendance-review-details-title"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="attendance-review-details-title" className="text-lg font-semibold text-slate-900">
+                  Attendance record details
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">Inspection only; this does not verify or change the record.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedReviewRecord(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+            <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cadet</dt>
+                <dd className="mt-1 text-sm text-slate-900">
+                  {selectedReviewRecord.cadet?.fullName
+                    ?? cadets.find((cadet) => cadet.id === selectedReviewRecord.cadetId)?.fullName
+                    ?? `Cadet ${selectedReviewRecord.cadetId}`}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cadet ID</dt>
+                <dd className="mt-1 text-sm text-slate-900">{selectedReviewRecord.cadetId}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attendance date</dt>
+                <dd className="mt-1 text-sm text-slate-900">{formatDateTime(selectedReviewRecord.date).dateStr}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attendance time</dt>
+                <dd className="mt-1 text-sm text-slate-900">{formatDateTime(selectedReviewRecord.date).timeStr}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Time In</dt>
+                <dd className="mt-1 text-sm text-slate-900">
+                  {selectedReviewRecord.timeIn ? formatDateTime(selectedReviewRecord.timeIn).timeStr : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Time Out</dt>
+                <dd className="mt-1 text-sm text-slate-900">
+                  {selectedReviewRecord.timeOut ? formatDateTime(selectedReviewRecord.timeOut).timeStr : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attendance status</dt>
+                <dd className="mt-1 text-sm text-slate-900">{selectedReviewRecord.status || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Record ID</dt>
+                <dd className="mt-1 text-sm text-slate-900">{selectedReviewRecord.id}</dd>
+              </div>
+            </dl>
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Record checks</p>
+              {getReviewIssues(selectedReviewRecord).length === 0 ? (
+                <p className="mt-2 text-sm text-slate-700">No issues detectable from the available fields.</p>
+              ) : (
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-700">
+                  {getReviewIssues(selectedReviewRecord).map((issue) => <li key={issue}>{issue}</li>)}
+                </ul>
+              )}
             </div>
           </div>
         </div>
