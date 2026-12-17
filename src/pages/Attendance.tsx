@@ -37,12 +37,34 @@ const initialForm = (): AttendanceFormState => ({
   status: 'Present',
 });
 
+function getManilaDate(value: string) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value;
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 export default function Attendance() {
   const { session } = useAuth();
   const [records, setRecords] = useState<Attendance[]>([]);
+  const [allAttendanceRecords, setAllAttendanceRecords] = useState<Attendance[]>([]);
   const [cadets, setCadets] = useState<ApiCadet[]>([]);
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attendanceDataLoaded, setAttendanceDataLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -51,6 +73,8 @@ export default function Attendance() {
   const [statusFilter, setStatusFilter] = useState('');
   const [startDateFilter, setStartDateFilter] = useState('');
   const [endDateFilter, setEndDateFilter] = useState('');
+  const [attendanceDateFilter, setAttendanceDateFilter] = useState('');
+  const [summaryDate, setSummaryDate] = useState(() => getManilaDate(new Date().toISOString()));
   const [formOpen, setFormOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
@@ -93,6 +117,65 @@ export default function Attendance() {
     [records],
   );
 
+  const dailyStatusTotals = useMemo(() => {
+    const totals = { present: 0, absent: 0, late: 0, unclassifiedCadets: 0, recordCount: 0 };
+    if (!summaryDate) {
+      return totals;
+    }
+
+    const registeredCadetIds = new Set(cadets.map((cadet) => cadet.id));
+    const seenRecordIds = new Set<number>();
+    const statusesByCadet = new Map<number, { statuses: Set<string>; hasUnsupportedStatus: boolean }>();
+
+    allAttendanceRecords.forEach((record) => {
+      if (seenRecordIds.has(record.id) || getManilaDate(record.date) !== summaryDate) {
+        return;
+      }
+      seenRecordIds.add(record.id);
+      totals.recordCount += 1;
+
+      if (!registeredCadetIds.has(record.cadetId)) {
+        totals.unclassifiedCadets += 1;
+        return;
+      }
+
+      const cadetStatuses = statusesByCadet.get(record.cadetId) ?? {
+        statuses: new Set<string>(),
+        hasUnsupportedStatus: false,
+      };
+      const status = record.status?.trim().toLowerCase();
+      if (status === 'present' || status === 'absent' || status === 'late') {
+        cadetStatuses.statuses.add(status);
+      } else {
+        cadetStatuses.hasUnsupportedStatus = true;
+      }
+      statusesByCadet.set(record.cadetId, cadetStatuses);
+    });
+
+    statusesByCadet.forEach(({ statuses, hasUnsupportedStatus }) => {
+      if (hasUnsupportedStatus || statuses.size !== 1) {
+        totals.unclassifiedCadets += 1;
+        return;
+      }
+
+      const status = statuses.values().next().value;
+      if (status === 'present') totals.present += 1;
+      if (status === 'absent') totals.absent += 1;
+      if (status === 'late') totals.late += 1;
+    });
+
+    return totals;
+  }, [allAttendanceRecords, cadets, summaryDate]);
+
+  const isOfficer = session?.role === 'officer';
+
+  const filteredRecords = useMemo(
+    () => isOfficer && attendanceDateFilter
+      ? sortedRecords.filter((record) => getManilaDate(record.date) === attendanceDateFilter)
+      : sortedRecords,
+    [attendanceDateFilter, isOfficer, sortedRecords],
+  );
+
   const sortedCadetHistory = useMemo(
     () => [...cadetHistory].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [cadetHistory],
@@ -119,8 +202,10 @@ export default function Attendance() {
         fetchAttendanceSummary(),
       ]);
       setRecords(attendanceData ?? []);
+      setAllAttendanceRecords(attendanceData ?? []);
       setCadets(cadetData ?? []);
       setSummary(summaryData);
+      setAttendanceDataLoaded(true);
       return true;
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load attendance records.');
@@ -129,6 +214,12 @@ export default function Attendance() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (session?.role === 'officer') {
+      void loadData();
+    }
+  }, [loadData, session?.role]);
 
   useEffect(() => {
     const cleanupScanner = async () => {
@@ -575,8 +666,6 @@ export default function Attendance() {
     }
   };
 
-  const filteredRecords = sortedRecords;
-
   if (!session?.role || !['admin', 'officer'].includes(session.role)) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">
@@ -689,6 +778,77 @@ export default function Attendance() {
         </div>
       </div>
 
+      {isOfficer && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Daily Attendance Summary</h2>
+              <p className="mt-1 text-xs text-slate-500">Counts include explicit statuses for registered cadets only.</p>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="officer-summary-date" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Attendance date
+              </label>
+              <input
+                id="officer-summary-date"
+                type="date"
+                value={summaryDate}
+                onChange={(event) => setSummaryDate(event.target.value)}
+                className="block rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Registered cadets</p>
+              <p className="mt-2 text-2xl font-semibold text-slate-900">
+                {attendanceDataLoaded ? cadets.length : '—'}
+              </p>
+            </div>
+            {([
+              { label: 'Present', count: dailyStatusTotals.present, color: 'text-emerald-600' },
+              { label: 'Absent', count: dailyStatusTotals.absent, color: 'text-rose-600' },
+              { label: 'Late', count: dailyStatusTotals.late, color: 'text-amber-600' },
+            ]).map(({ label, count, color }) => {
+              const hasDailyRecords = dailyStatusTotals.recordCount > 0;
+              const canCalculatePercentage = attendanceDataLoaded && hasDailyRecords && cadets.length > 0;
+              const percentage = canCalculatePercentage
+                ? `${((count / cadets.length) * 100).toFixed(1)}%`
+                : '—';
+
+              return (
+                <div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+                  <p className={`mt-2 text-2xl font-semibold ${color}`}>
+                    {attendanceDataLoaded && hasDailyRecords ? count : '—'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">{percentage} of registered cadets</p>
+                </div>
+              );
+            })}
+          </div>
+          {!attendanceDataLoaded ? (
+            <p className="mt-3 text-xs text-slate-500">Daily statistics are unavailable until attendance and cadet data load.</p>
+          ) : dailyStatusTotals.recordCount === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">No attendance records were returned for this date; status totals and percentages are unavailable.</p>
+          ) : (
+            <>
+              {dailyStatusTotals.unclassifiedCadets > 0 && (
+                <p className="mt-3 text-xs text-amber-700">
+                  Some selected-date records could not be classified and were excluded from the status totals.
+                </p>
+              )}
+              {cadets.length === 0 && (
+                <p className="mt-3 text-xs text-amber-700">No registered cadets were returned; percentages are unavailable.</p>
+              )}
+            </>
+          )}
+          <p className="mt-3 text-xs text-slate-500">
+            The API does not provide Morning/Afternoon session or Admin-approval fields, so session-specific and approved Excused totals are unavailable.
+          </p>
+        </div>
+      )}
+
       <div className="grid gap-4 md:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs uppercase text-slate-500">Total Attendance</p>
@@ -722,13 +882,42 @@ export default function Attendance() {
         {reportSummary && <p className="mt-3 text-sm text-slate-700">{reportSummary}</p>}
       </div>
 
+      {isOfficer && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end">
+          <div className="space-y-2">
+            <label htmlFor="officer-attendance-date" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Filter attendance by date
+            </label>
+            <input
+              id="officer-attendance-date"
+              type="date"
+              value={attendanceDateFilter}
+              onChange={(event) => setAttendanceDateFilter(event.target.value)}
+              className="block rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setAttendanceDateFilter('')}
+            disabled={!attendanceDateFilter}
+            className="rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Clear Filter
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <LoaderCircle className="animate-spin text-slate-400" size={24} />
         </div>
       ) : filteredRecords.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-slate-500">
-          {records.length === 0 ? 'No attendance records yet.' : 'No search results found.'}
+          {records.length === 0
+            ? 'No attendance records yet.'
+            : isOfficer && attendanceDateFilter
+              ? 'No attendance records for the selected date.'
+              : 'No search results found.'}
         </div>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
