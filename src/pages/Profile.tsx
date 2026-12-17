@@ -6,6 +6,23 @@ import { fetchAttendancePercentage, fetchAttendanceSummary } from '../attendance
 import { getCadetProfile } from '../cadetService';
 import type { Attendance, AttendanceSummary, CadetProfileResponse } from '../types';
 
+function getAttendanceDateKey(value?: string | null) {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const parts = new Intl.DateTimeFormat('en', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: 'Asia/Manila',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 export default function Profile() {
   const { session } = useAuth();
   const [profile, setProfile] = useState<CadetProfileResponse | null>(null);
@@ -14,12 +31,17 @@ export default function Profile() {
   const [globalSummary, setGlobalSummary] = useState<AttendanceSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [attendanceLoaded, setAttendanceLoaded] = useState(false);
+  const [attendanceStatusFilter, setAttendanceStatusFilter] = useState('');
+  const [attendanceDateFilter, setAttendanceDateFilter] = useState('');
 
   const loadData = useCallback(async () => {
     if (!session?.userId) {
       setProfile(null);
       setAttendance([]);
       setAttendanceSummary(null);
+      setAttendanceLoaded(false);
+      setError('Unable to load attendance records: the authenticated user ID is unavailable.');
       setLoading(false);
       return;
     }
@@ -31,6 +53,7 @@ export default function Profile() {
       const profileData = await getCadetProfile(session.userId);
       setProfile(profileData);
       setAttendance(Array.isArray(profileData.attendanceHistory) ? profileData.attendanceHistory : []);
+      setAttendanceLoaded(true);
 
       const summaryData = await fetchAttendanceSummary();
       setGlobalSummary(summaryData);
@@ -57,6 +80,19 @@ export default function Profile() {
     return () => window.removeEventListener('rotc-data-changed', handleRefresh);
   }, [loadData]);
 
+  const filteredAttendance = useMemo(
+    () => attendance
+      .filter((record) => {
+        const matchesStatus = !attendanceStatusFilter
+          || record.status?.trim().toLowerCase() === attendanceStatusFilter.toLowerCase();
+        const matchesDate = !attendanceDateFilter
+          || getAttendanceDateKey(record.date) === attendanceDateFilter;
+        return matchesStatus && matchesDate;
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+    [attendance, attendanceDateFilter, attendanceStatusFilter],
+  );
+
   if (!session) {
     return <div className="text-center py-8">Loading...</div>;
   }
@@ -65,11 +101,6 @@ export default function Profile() {
     attendanceSummary?.attendancePercentage ??
     attendanceSummary?.percentage ??
     (attendance.length > 0 ? Math.round((attendance.filter((r) => r.status === 'Present').length / attendance.length) * 100) : 0);
-
-  const sortedAttendance = useMemo(
-    () => [...attendance].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
-    [attendance],
-  );
 
   const downloadQr = () => {
     const qrId = profile?.cadet?.qrCodeId ?? null;
@@ -210,7 +241,21 @@ export default function Profile() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-slate-900 mb-4">Attendance history</h2>
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-lg font-semibold text-slate-900">
+                {session.role === 'cadet' ? 'My Attendance Records' : 'Attendance history'}
+              </h2>
+              {session.role === 'cadet' && (
+                <button
+                  type="button"
+                  onClick={() => void loadData()}
+                  disabled={loading}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Refresh Records
+                </button>
+              )}
+            </div>
             <div className="grid gap-4 sm:grid-cols-3 mb-6">
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
                 <p className="text-xs uppercase text-slate-500">Attendance rate</p>
@@ -226,8 +271,56 @@ export default function Profile() {
               </div>
             </div>
 
-            {attendance.length === 0 ? (
+            {session.role === 'cadet' && (
+              <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                  <label className="flex flex-col gap-1.5 text-xs font-semibold text-slate-600">
+                    Attendance status
+                    <select
+                      value={attendanceStatusFilter}
+                      onChange={(event) => setAttendanceStatusFilter(event.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-700 focus:border-emerald-500 focus:outline-none"
+                    >
+                      <option value="">All statuses</option>
+                      <option value="Present">Present</option>
+                      <option value="Absent">Absent</option>
+                      <option value="Late">Late</option>
+                      <option value="Excused">Excused</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-xs font-semibold text-slate-600">
+                    Attendance date
+                    <input
+                      type="date"
+                      value={attendanceDateFilter}
+                      onChange={(event) => setAttendanceDateFilter(event.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-700 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttendanceStatusFilter('');
+                      setAttendanceDateFilter('');
+                    }}
+                    disabled={!attendanceStatusFilter && !attendanceDateFilter}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+                <p className="mt-3 text-xs text-slate-500">
+                  Attendance session is not provided by the current API.
+                </p>
+              </div>
+            )}
+
+            {!attendanceLoaded && error ? (
+              <p className="text-sm text-slate-500">Attendance records could not be loaded. Please refresh and try again.</p>
+            ) : attendance.length === 0 ? (
               <p className="text-sm text-slate-500">No attendance records yet.</p>
+            ) : filteredAttendance.length === 0 ? (
+              <p className="text-sm text-slate-500">No attendance records match the selected filters.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
@@ -240,7 +333,7 @@ export default function Profile() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sortedAttendance.map((record) => {
+                    {filteredAttendance.map((record) => {
                       const fmt = formatDate(record.date);
                       return (
                         <tr key={record.id} className="border-b border-slate-100">
